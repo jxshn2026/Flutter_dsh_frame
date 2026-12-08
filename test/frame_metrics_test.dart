@@ -180,14 +180,18 @@ void main() {
       expect(c.columns.center, 914);
     });
 
-    test('侧栏右拖 100 → 364，且右栏被挤窄', () {
+    test('侧栏右拖 100 → 364，右栏宽度不变', () {
       c.toggleRightbar();
       expect(c.columns.rightbar, 514);
 
       c.dragSidebar(100, base: 264);
       expect(c.columns.sidebar, 364);
-      // frame 1178 - 364 - 400(centerMin) = 414
-      expect(c.columns.rightbar, 414);
+      // 右栏宽度**只由 frameWidth 与自身偏好决定**，不随侧栏变化。
+      // 这是修"关左栏后右栏分隔线位移"时的语义变更：早先会被挤到
+      // frame - 364 - 400 = 414，导致分隔线跟着侧栏动。
+      expect(c.columns.rightbar, 514);
+      // 中列吃掉剩余空间
+      expect(c.columns.center, 1178 - 364 - 514);
     });
 
     test('侧栏左拖无效（默认即最小）', () {
@@ -252,14 +256,23 @@ void main() {
       c.removeListener(listener);
     });
 
-    test('宽度未变化时不重复通知', () {
+    test('updateFrameWidth 不通知监听者（由调用方决定何时刷新）', () {
       var n = 0;
       void listener() => n++;
       c.addListener(listener);
-      c.updateFrameWidth(1178);
+
+      // 宽度未变 → 返回 false，不通知
+      expect(c.updateFrameWidth(1178), isFalse);
       expect(n, 0);
-      c.updateFrameWidth(1179);
-      expect(n, 1);
+
+      // 宽度变化 → 返回 true，但仍**不**通知。
+      // 该方法从 LayoutBuilder 的 build 里调用，notifyListeners 会触发
+      // "setState during build"；布局层直接用新的 columns 渲染即可。
+      expect(c.updateFrameWidth(1179), isTrue);
+      expect(n, 0);
+      // 但列宽确实已更新
+      expect(c.frameWidth, 1179);
+
       c.removeListener(listener);
     });
   });

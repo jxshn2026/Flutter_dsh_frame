@@ -18,6 +18,10 @@ void _setSurface(WidgetTester tester, Size size) {
 ///
 /// 单测证明了解算逻辑对；这里证明 widget 树确实按解算值排布——
 /// 只有两者都对，才算与 HTML 原型等价。
+///
+/// [AppFrame] 本身**不**监听 controller（避免与实际 app 里的外层
+/// `ListenableBuilder` 双重重建），所以这里也必须用 `ListenableBuilder`
+/// 包一层——与真实调用方式保持一致。
 Widget _harness({
   required FrameController controller,
   required Size size,
@@ -27,20 +31,25 @@ Widget _harness({
     height: size.height,
     child: Directionality(
       textDirection: TextDirection.ltr,
-      child: AppFrame(
-        controller: controller,
-        sidebar: const ColoredBox(
-          color: Color(0xFFF9FAFB),
-          child: SizedBox.expand(key: ValueKey('sidebar')),
-        ),
-        center: const ColoredBox(
-          color: Color(0xFFFFFFFF),
-          child: SizedBox.expand(key: ValueKey('center')),
-        ),
-        rightbar: const ColoredBox(
-          color: Color(0xFFFFFFFF),
-          child: SizedBox.expand(key: ValueKey('rightbar')),
-        ),
+      child: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          return AppFrame(
+            controller: controller,
+            sidebar: const ColoredBox(
+              color: Color(0xFFF9FAFB),
+              child: SizedBox.expand(key: ValueKey('sidebar')),
+            ),
+            center: const ColoredBox(
+              color: Color(0xFFFFFFFF),
+              child: SizedBox.expand(key: ValueKey('center')),
+            ),
+            rightbar: const ColoredBox(
+              color: Color(0xFFFFFFFF),
+              child: SizedBox.expand(key: ValueKey('rightbar')),
+            ),
+          );
+        },
       ),
     ),
   );

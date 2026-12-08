@@ -60,11 +60,20 @@ class FrameController extends ChangeNotifier {
   // ── 状态变更 ──────────────────────────────────────────────────────
 
   /// 由布局层在尺寸变化时调用。
-  void updateFrameWidth(double width) {
+  ///
+  /// 返回 `true` 表示列宽确实变了。
+  ///
+  /// **不通知监听者**——这个方法是从 `LayoutBuilder` 的 build 里调的，
+  /// 此时 notifyListeners 会触发 "setState() or markNeedsBuild() called
+  /// during build"。调用方拿到返回值后自行决定何时刷新
+  /// （例如用 `addPostFrameCallback`），布局层则在同一次 build 里
+  /// 直接用新的 `columns` 渲染，不需要重建。
+  bool updateFrameWidth(double width) {
     final rounded = width.roundToDouble();
-    if (rounded == _frameWidth) return;
+    if (rounded == _frameWidth) return false;
     _frameWidth = rounded;
-    _recompute();
+    _recompute(notify: false);
+    return true;
   }
 
   void toggleSidebar() {
@@ -94,26 +103,44 @@ class FrameController extends ChangeNotifier {
   /// 下限就是 [FrameMetrics.sidebarMin]，而 Windows 默认宽度恰好等于它，
   /// 所以向右拖之前向左拖是无效的——这与源码行为一致。
   void dragSidebar(double delta, {required double base}) {
-    _sidebarPref = clampWidth(
-      base + delta,
-      FrameMetrics.sidebarMin,
-      FrameMetrics.sidebarMax,
-    );
-    _recompute();
+    setSidebarWidth(base + delta);
   }
 
   /// 右栏拖拽：[delta] 为相对按下点的累计位移，**向右为正**。
   ///
   /// 源码写法是 `rightbar preference = base - dx`：往左拖变宽、往右拖变窄。
-  /// 上限固定取 `frameWidth * RIGHTBAR_MAX_RATIO`——不能拿当前 `--rb-pref`
-  /// 当上限，否则每拖一次上限就锁死到当前宽度，导致再也拖不宽。
   void dragRightbar(double delta, {required double base}) {
+    setRightbarWidth(base - delta);
+  }
+
+  /// 直接把侧栏设成某个目标宽度（拖拽用）。
+  ///
+  /// 与 [dragSidebar] 的区别：这里接收**绝对宽度**而不是位移，
+  /// 便于手柄自己持有拖拽基准（这样 AppFrame 不必为拖拽持有 State）。
+  void setSidebarWidth(double target) {
+    final next = clampWidth(
+      target,
+      FrameMetrics.sidebarMin,
+      FrameMetrics.sidebarMax,
+    );
+    if (next == _sidebarPref) return;
+    _sidebarPref = next;
+    _recompute();
+  }
+
+  /// 直接把右栏设成某个目标宽度（拖拽用）。
+  ///
+  /// 上限固定取 `frameWidth * RIGHTBAR_MAX_RATIO`——不能拿当前偏好当上限，
+  /// 否则每拖一次上限就锁死到当前宽度，导致再也拖不宽。
+  void setRightbarWidth(double target) {
     final hardMax = _frameWidth * FrameMetrics.rightbarMaxRatio;
-    _rightbarPref = clampWidth(
-      base - delta,
+    final next = clampWidth(
+      target,
       FrameMetrics.rightbarMin,
       hardMax,
     );
+    if (next == _rightbarPref) return;
+    _rightbarPref = next;
     _recompute();
   }
 
@@ -125,7 +152,7 @@ class FrameController extends ChangeNotifier {
 
   // ── 内部 ──────────────────────────────────────────────────────────
 
-  void _recompute() {
+  void _recompute({bool notify = true}) {
     _columns = computeColumns(
       frameWidth: _frameWidth,
       sidebarPref: _sidebarPref,
@@ -134,11 +161,11 @@ class FrameController extends ChangeNotifier {
       rightbarOpen: _rightbarOpen,
       collapsedWidth: collapsedWidth,
     );
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
-  /// 对外的重算入口：布局层首次量到宽度后可主动刷新一次。
-  void recompute() => _recompute();
+  /// 对外的重算入口：需要在不通知监听者的情况下刷新一次（例如布局层）。
+  void recompute({bool notify = true}) => _recompute(notify: notify);
 
   @override
   void dispose() {

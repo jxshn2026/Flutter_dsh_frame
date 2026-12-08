@@ -4,6 +4,7 @@ import 'package:window_manager/window_manager.dart';
 import '../platform/frame_platform.dart';
 import '../theme/dsw_tokens.dart';
 import 'panel_icon.dart';
+import 'window_maximize_button.dart';
 
 /// 顶部 caption 行。
 ///
@@ -125,35 +126,18 @@ class FrameChrome extends StatelessWidget {
   /// 关闭按钮的 #C42B1C 悬停红都取自系统真值；尺寸也是官方的
   /// `minWidth:46, minHeight:32`。
   ///
-  /// 之前自绘的版本用描边画方框，与系统图标不是同一套形状——
-  /// 这是"看起来不像原生"的根源。
+  /// 最大化按钮用 [WindowMaximizeButton] 而非官方示例的 `FutureBuilder`：
+  /// 后者每次父级重建都会重新发一次 `isMaximized()` 平台调用，拖拽列宽时
+  /// 整棵 caption 每帧重建 = 每秒 60 次 IPC。[WindowMaximizeButton] 只在
+  /// 初始化查一次，之后靠窗口事件推送更新。
   List<Widget> _windowCaptionButtons() {
     return <Widget>[
       WindowCaptionButton.minimize(
         onPressed: onMinimize,
       ),
-      // 最大化 / 还原：需要知道当前是否已最大化才能选图标。
-      //
-      // Web 端没有真实窗口，`isMaximized()` 的平台通道不存在会抛异常，
-      // 所以整体跳过这个 FutureBuilder，固定画"最大化"。
-      if (FramePlatform.hasRealWindow)
-        FutureBuilder<bool>(
-          future: windowManager.isMaximized(),
-          builder: (context, snapshot) {
-            if (snapshot.data == true) {
-              return WindowCaptionButton.unmaximize(
-                onPressed: onMaximize,
-              );
-            }
-            return WindowCaptionButton.maximize(
-              onPressed: onMaximize,
-            );
-          },
-        )
-      else
-        WindowCaptionButton.maximize(
-          onPressed: onMaximize,
-        ),
+      WindowMaximizeButton(
+        onMaximize: onMaximize,
+      ),
       WindowCaptionButton.close(
         onPressed: onClose,
       ),

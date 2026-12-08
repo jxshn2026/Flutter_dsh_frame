@@ -7,28 +7,44 @@ import '../layout/frame_metrics.dart';
 ///
 /// 对应 HTML `.handle`：8px 命中区、`margin-left:-4px` 骑在列缝上。
 ///
-/// **完全不可见**：源码注释写的是 "No handle draws a visible pill"——
+/// **完全不可见**：源码注释写的就是 "No handle draws a visible pill"——
 /// 手柄只负责接收拖拽与显示 resize 光标，不画任何东西。
 ///
-/// 早先 hover / 拖动时会画一条 1px 提示线，但那条线会跟着鼠标在列缝上
-/// 闪烁，视觉上很吵，而且列宽变化本身就是最好的反馈。现已彻底移除，
-/// 只保留光标变化（`resizeColumn`）作为可交互提示。
+/// ## 为什么自己持有拖拽基线
+///
+/// 拖拽需要"按下瞬间的列宽"作为基准，之后按位移增量算新宽度。
+/// 若把这个基准放在父级 State 里，父级就得是 StatefulWidget 并在
+/// 拖动时 setState——但父级（AppFrame）本来只负责布局，不该为拖拽持状态。
+///
+/// 改由手柄自己持有：按下时通过 [currentWidth] 读一次当前列宽，
+/// 之后用 `base + delta` 直接调 [onResize]。父级保持无状态。
 class FrameResizeHandle extends StatefulWidget {
   const FrameResizeHandle({
     super.key,
+    required this.currentWidth,
+    required this.onResize,
     required this.onDragStart,
-    required this.onDragUpdate,
     required this.onDragEnd,
-    this.cursor = SystemMouseCursors.resizeColumn,
     this.enabled = true,
+    this.invertDelta = false,
+    this.cursor = SystemMouseCursors.resizeColumn,
     this.semanticLabel,
   });
 
+  /// 按下瞬间读取当前列宽（作为拖拽基准）。
+  final double Function() currentWidth;
+
+  /// 拖动中回调：传入本列应变成的目标宽度。
+  final ValueChanged<double> onResize;
+
   final VoidCallback onDragStart;
-  final ValueChanged<double> onDragUpdate;
   final VoidCallback onDragEnd;
-  final MouseCursor cursor;
   final bool enabled;
+
+  /// 右栏的位移方向是反的（往左拖变宽），由调用方声明。
+  final bool invertDelta;
+
+  final MouseCursor cursor;
   final String? semanticLabel;
 
   @override
@@ -38,17 +54,20 @@ class FrameResizeHandle extends StatefulWidget {
 class _FrameResizeHandleState extends State<FrameResizeHandle> {
   bool _active = false;
   double _origin = 0;
+  double _base = 0;
 
   void _handleStart(DragStartDetails d) {
     if (!widget.enabled) return;
     _origin = d.globalPosition.dx;
+    _base = widget.currentWidth();
     _active = true;
     widget.onDragStart();
   }
 
   void _handleUpdate(DragUpdateDetails d) {
     if (!widget.enabled || !_active) return;
-    widget.onDragUpdate(d.globalPosition.dx - _origin);
+    final delta = d.globalPosition.dx - _origin;
+    widget.onResize(_base + (widget.invertDelta ? -delta : delta));
   }
 
   void _handleEnd() {

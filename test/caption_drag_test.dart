@@ -46,13 +46,15 @@ void main() {
   Rect captionRect(WidgetTester tester) =>
       tester.getRect(find.byType(FrameChrome));
 
-  testWidgets('在 caption 空白处按下 → 触发窗口拖动', (tester) async {
+  testWidgets('在 caption 空白处拖动 → 触发窗口拖动', (tester) async {
     await boot(tester);
     final cap = captionRect(tester);
 
-    // 取 caption 正中（避开左侧按钮与右侧窗口按钮）
-    await tester.tapAt(cap.center);
-    await tester.pump();
+    // 空白处拖一下。
+    // 注意不能用 tapAt：拖动区用的是 GestureDetector 的 onPanStart
+    // （官方 DragToMoveArea 的做法），单点不会触发 pan。
+    await tester.dragFrom(cap.center, const Offset(40, 0));
+    await tester.pumpAndSettle();
 
     expect(calls, contains('drag'), reason: 'caption 空白处应触发 startDragging');
     shutdown(tester);
@@ -75,12 +77,19 @@ void main() {
     await boot(tester);
     calls.clear();
 
-    await tester.tap(find.bySemanticsLabel('最小化'));
+    // window_manager 的 WindowCaptionButton 没有暴露 semantics label，
+    // 按类型 + 顺序定位：三个按钮依次是 minimize / maximize / close。
+    final captionButtons = find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == 'WindowCaptionButton',
+    );
+    expect(captionButtons, findsNWidgets(3));
+
+    await tester.tap(captionButtons.at(0)); // minimize
     await tester.pumpAndSettle();
     expect(calls, contains('minimize'));
 
     calls.clear();
-    await tester.tap(find.bySemanticsLabel('关闭'));
+    await tester.tap(captionButtons.at(2)); // close
     await tester.pumpAndSettle();
     expect(calls, contains('close'));
 

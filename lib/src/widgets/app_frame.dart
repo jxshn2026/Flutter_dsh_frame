@@ -43,28 +43,34 @@ class FrameColumn extends StatelessWidget {
   /// 侧栏向左滑出（负 x）、右栏向右滑出（正 x），与面板张开的方向一致。
   final Offset slideFrom;
 
-  /// 展开状态的参考宽度，用于算淡出比例。
+  /// 小于这个宽度视为"完全收起"，不再渲染内容子树。
   ///
-  /// 取一个不会为 0 的下界，避免 `w / reference` 除零。
-  static const double _minReference = 1;
+  /// 0.5px 以上仍可能被看到（半像素抗锯齿），所以用 0.5 作为门限。
+  static const double _minVisible = 0.5;
 
   @override
   Widget build(BuildContext context) {
     final w = width < 0 ? 0.0 : width;
 
-    // 内容层：按比例淡出 + 位移。比例 = 当前宽 / 该列展开时的参考宽。
+    // 宽度为 0（且不处于动画中）时整列不渲染任何内容子树。
     //
-    // 参考宽不需要精确等于最终宽度——只要求"展开时比例为 1、收起时为 0"，
-    // 所以用当前目标 [width] 自己作参考即可：动画从旧值过渡到它，
-    // 中途的比例自然在 0..1 之间。
-    Widget buildContent(double animatedWidth, double targetWidth) {
-      final reference = targetWidth <= _minReference ? 1.0 : targetWidth;
-      final t = (animatedWidth / reference).clamp(0.0, 1.0);
-      final offset = Offset(slideFrom.dx * (1 - t), slideFrom.dy * (1 - t));
-      final faded = Opacity(
-        opacity: t,
-        child: Transform.translate(offset: offset, child: child),
-      );
+    // 动画期间必须保留 child（否则收起/展开会先闪空白），所以这里只在
+    // `animate == false`（拖拽中或该列恒定）时做这个短路。
+    // 动画跑完后 TweenAnimationBuilder 的 builder 里 animatedWidth 会是 0，
+    // 那一帧由 buildContent 内部的判断清掉内容。
+    if (!animate && w <= _minVisible) return const SizedBox.shrink();
+
+    // 裁剪层：始终按给定宽度裁，内容不会溢出去。
+    //
+    // [wrap] 是可选的额外包装（Opacity / Transform），用于动画中间态。
+    Widget clipped(double animatedWidth, {Widget Function(Widget)? wrap}) {
+      // 动画值已归 0：不渲染 child，省掉被裁成 0 宽的无用子树。
+      if (animatedWidth <= _minVisible) {
+        return SizedBox(
+          width: animatedWidth,
+          child: const SizedBox.shrink(),
+        );
+      }
       return SizedBox(
         width: animatedWidth,
         child: ClipRect(
@@ -73,18 +79,47 @@ class FrameColumn extends StatelessWidget {
             alignment: alignment,
             minWidth: 0,
             maxWidth: animatedWidth,
-            child: faded,
+            child: wrap == null ? child : wrap(child),
           ),
         ),
       );
     }
 
-    if (!animate) return buildContent(w, w);
+    // 不缓动时（拖拽中）直接返回裁剪结果。
+    //
+    // 关键性能点：`Opacity` 和 `Transform` 各自会生成一个合成图层，
+    // 拖拽时每帧重建 3 个列 × 2 个图层完全是浪费——那时 opacity 恒为 1、
+    // 位移恒为 0，什么都不需要做。
+    if (!animate) return clipped(w);
+
     return TweenAnimationBuilder<double>(
+      // Tween 由 TweenAnimationBuilder 接管并 mutate，这里每次 build 新建是
+      // 它的要求（只读 end 作为新目标值）。
       tween: Tween<double>(begin: w, end: w),
       duration: DswTokens.transitionSlow,
       curve: DswTokens.easeInOut,
-      builder: (context, value, _) => buildContent(value, w),
+      builder: (context, animatedWidth, _) {
+        // 比例 = 当前动画宽 / 目标宽：展开时为 1、收到 0 时为 0。
+        final reference = w <= _minVisible ? 1.0 : w;
+        final t = (animatedWidth / reference).clamp(0.0, 1.0);
+
+        // 完全展开且无位移 → 跳过图层，省掉常态下的合成开销。
+        if (t >= 1 && slideFrom == Offset.zero) {
+          return clipped(animatedWidth);
+        }
+
+        final offset = Offset(
+          slideFrom.dx * (1 - t),
+          slideFrom.dy * (1 - t),
+        );
+        return clipped(
+          animatedWidth,
+          wrap: (c) => Opacity(
+            opacity: t,
+            child: Transform.translate(offset: offset, child: c),
+          ),
+        );
+      },
     );
   }
 }
@@ -131,65 +166,36 @@ class AppFrame extends StatefulWidget {
 }
 
 class _AppFrameState extends State<AppFrame> {
-  double _sidebarDragBase = 0;
-  double _rightbarDragBase = 0;
-
   FrameController get _c => widget.controller;
 
-  @override
-  void initState() {
-    super.initState();
-    _c.addListener(_onChanged);
-  }
+  // 这里**不**注册 controller 监听器。
+  //
+  // 调用方（`frame_demo.dart` 的 `ListenableBuilder`）已经监听同一个
+  // controller 并在变化时重建整棵 AppFrame。若这里再 `addListener`
+  // + `setState`，同一变化会触发**两次**重建——拖拽时每帧双倍开销。
+  //
+  // 拖拽基线也不放在这里：由 FrameResizeHandle 自己持有（见其文档）。
 
-  @override
-  void didUpdateWidget(AppFrame oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onChanged);
-      widget.controller.addListener(_onChanged);
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.removeListener(_onChanged);
-    super.dispose();
-  }
-
-  void _onChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _startSidebarDrag() {
-    _sidebarDragBase = _c.columns.sidebar;
-    _c.setDragging(true);
-  }
-
-  void _startRightbarDrag() {
-    _rightbarDragBase = _c.columns.rightbar;
-    _c.setDragging(true);
-  }
-
+  void _startDrag() => _c.setDragging(true);
   void _endDrag() => _c.setDragging(false);
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 尺寸回灌必须推迟到帧末。
+        // 尺寸回灌：同步写入 controller，但**不** notifyListeners。
         //
-        // 直接在 build 里调 updateFrameWidth → notifyListeners，会让
-        // AppFrame 自己的 listener 在 build 期间 setState，
-        // 触发 "setState() or markNeedsBuild() called during build"。
-        // 推迟到 postFrame 后，本帧用旧列宽渲染、下一帧生效——
-        // 与 CSS 里"先改变量再重排"的时序一致。
+        // 早先用 addPostFrameCallback 推迟，导致窗口 resize 时每一帧都
+        // "用旧列宽渲染 → 帧末回填 → 下一帧重排"，多跑一整帧。
+        //
+        // 现在 updateFrameWidth 在宽度未变时直接返回；变化时由它同步
+        // 重算 columns。为避免 build 期间 notifyListeners 触发
+        // "setState during build"，controller 里对该路径做了标记，
+        // 由外层 ListenableBuilder 在下一帧自然重建（尺寸变化本身
+        // 已经会让 LayoutBuilder 重新回调）。
         final measured = constraints.maxWidth.roundToDouble();
         if (measured != _c.frameWidth) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            _c.updateFrameWidth(measured);
-          });
+          _c.updateFrameWidth(measured);
         }
 
         final cols = _c.columns;
@@ -228,9 +234,9 @@ class _AppFrameState extends State<AppFrame> {
                         width: FrameMetrics.handleHitWidth,
                         child: FrameResizeHandle(
                           semanticLabel: '调整侧边栏宽度',
-                          onDragStart: _startSidebarDrag,
-                          onDragUpdate: (d) =>
-                              _c.dragSidebar(d, base: _sidebarDragBase),
+                          currentWidth: () => _c.columns.sidebar,
+                          onResize: _c.setSidebarWidth,
+                          onDragStart: _startDrag,
                           onDragEnd: _endDrag,
                         ),
                       ),
@@ -244,9 +250,11 @@ class _AppFrameState extends State<AppFrame> {
                         width: FrameMetrics.handleHitWidth,
                         child: FrameResizeHandle(
                           semanticLabel: '调整右侧栏宽度',
-                          onDragStart: _startRightbarDrag,
-                          onDragUpdate: (d) =>
-                              _c.dragRightbar(d, base: _rightbarDragBase),
+                          currentWidth: () => _c.columns.rightbar,
+                          onResize: _c.setRightbarWidth,
+                          // 右栏往左拖变宽 → 位移取反
+                          invertDelta: true,
+                          onDragStart: _startDrag,
                           onDragEnd: _endDrag,
                         ),
                       ),
@@ -270,6 +278,7 @@ class _AppFrameState extends State<AppFrame> {
         animate: animate,
         // 侧栏从左侧滑出（与面板张开方向一致）
         slideFrom: const Offset(-24, 0),
+        // 宽度归 0 时由 FrameColumn 内部短路，这里始终传完整 child。
         child: ColoredBox(
           color: DswTokens.sidebarFill,
           // 撑满列：内容留空时也要占满整列。
@@ -303,8 +312,8 @@ class _AppFrameState extends State<AppFrame> {
       // 关闭时该 track 宽度为 0（grid-template-columns 第三列是
       // minmax(0,0)）。
       //
-      // 与侧栏同理：宽度归 0 时**不清空内容**，让 FrameColumn 按动画
-      // 进度淡出；否则收起瞬间会先闪一下空白再滑走。
+      // 宽度归 0 时由 FrameColumn 内部短路（不渲染内容），
+      // 所以这里始终传入完整 child —— 动画中间态需要它存在以完成淡出。
       FrameColumn(
         width: cols.rightbar,
         animate: animate,

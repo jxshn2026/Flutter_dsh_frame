@@ -117,10 +117,12 @@ void main() {
 
   testWidgets('自绘 caption：三个窗口按钮存在，AppFrame 从 y=32 开始', (tester) async {
     await boot(tester);
-    // 窗口按钮用 Semantics(label:) 而非 Tooltip（原生风格不需要悬停气泡）
-    expect(find.bySemanticsLabel('最小化'), findsOneWidget);
-    expect(find.bySemanticsLabel('最大化'), findsOneWidget);
-    expect(find.bySemanticsLabel('关闭'), findsOneWidget);
+    // 窗口按钮来自 window_manager 的 WindowCaptionButton（无 semantics label），
+    // 按类型数个数：minimize / maximize / close 共 3 个。
+    final captionButtons = find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == 'WindowCaptionButton',
+    );
+    expect(captionButtons, findsNWidgets(3));
     expect(tester.getRect(find.byType(AppFrame)).top, 32);
     shutdown(tester);
   });
