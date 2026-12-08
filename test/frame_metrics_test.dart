@@ -1,0 +1,281 @@
+import 'package:dsh_frame/src/layout/frame_controller.dart';
+import 'package:dsh_frame/src/layout/frame_metrics.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// 期望值全部来自 HTML 原型的实测输出（`dsh-layout.html` 在 1178px 宽 frame 下）。
+///
+/// 原型实测（frame=1178，右栏偏好未拖动）：
+/// - 默认：      `264px 914px 0px`    → sidebar 264, center 914, rightbar 0
+/// - 折叠侧栏：  `0px 1178px 0px`     → sidebar 0,   center 1178, rightbar 0
+/// - 开右栏：    `264px 400px 514px`  → sidebar 264, center 400, rightbar 514
+/// - 窗口 818：  `264px 554px 0px`    → sidebar 264, center 554, rightbar 0
+void main() {
+  group('clampWidth 与源码 Math.min/max/round 一致', () {
+    test('按四舍五入取整', () {
+      expect(clampWidth(263.6, 264, 420), 264);
+      expect(clampWidth(264.4, 264, 420), 264);
+      expect(clampWidth(300.5, 264, 420), 301); // Math.round(300.5) = 301
+      expect(clampWidth(419.7, 264, 420), 420);
+    });
+
+    test('两端夹取', () {
+      expect(clampWidth(100, 264, 420), 264);
+      expect(clampWidth(9999, 264, 420), 420);
+    });
+  });
+
+  group('computeColumns 对齐 HTML 实测', () {
+    FrameColumns solve({
+      required double frameWidth,
+      double sidebarPref = 264,
+      double? rightbarPref,
+      bool collapsed = false,
+      bool rightbarOpen = false,
+      double collapsedWidth = 0,
+    }) {
+      return computeColumns(
+        frameWidth: frameWidth,
+        sidebarPref: sidebarPref,
+        rightbarPref: rightbarPref,
+        sidebarCollapsed: collapsed,
+        rightbarOpen: rightbarOpen,
+        collapsedWidth: collapsedWidth,
+      );
+    }
+
+    test('默认态 1178：264 | 914 | 0', () {
+      final c = solve(frameWidth: 1178);
+      expect(c.sidebar, 264);
+      expect(c.center, 914);
+      expect(c.rightbar, 0);
+      expect(c.centerMin, 0);
+      expect(c.rightbarVisible, isFalse);
+    });
+
+    test('折叠侧栏 1178：0 | 1178 | 0', () {
+      final c = solve(frameWidth: 1178, collapsed: true);
+      expect(c.sidebar, 0);
+      expect(c.center, 1178);
+      expect(c.rightbar, 0);
+    });
+
+    test('开右栏 1178：264 | 400 | 514', () {
+      final c = solve(frameWidth: 1178, rightbarOpen: true);
+      expect(c.sidebar, 264);
+      expect(c.center, 400);
+      expect(c.rightbar, 514);
+      expect(c.centerMin, 400);
+      // rightbarMax = clamp(frame*0.45) = clamp(530.1) = 530
+      expect(c.rightbarMax, 530);
+    });
+
+    test('窗口缩到 818：264 | 554 | 0', () {
+      final c = solve(frameWidth: 818);
+      expect(c.sidebar, 264);
+      expect(c.center, 554);
+      expect(c.rightbar, 0);
+    });
+
+    test('三列之和恒等于 frame 宽（无重叠、无溢出）', () {
+      for (final w in <double>[1178, 818, 900, 1200, 1440, 1600]) {
+        for (final open in <bool>[false, true]) {
+          for (final collapsed in <bool>[false, true]) {
+            final c = solve(
+              frameWidth: w,
+              rightbarOpen: open,
+              collapsed: collapsed,
+            );
+            final sum = c.sidebar + c.center + c.rightbar;
+            expect(
+              sum,
+              closeTo(w, 0.001),
+              reason: 'frame=$w open=$open collapsed=$collapsed → $c',
+            );
+          }
+        }
+      }
+    });
+
+    test('右栏偏好默认取 frame*0.45', () {
+      // 能开右栏的最小 frame 是 964（664 + 300），此时 0.45*964=434 > 300，
+      // 所以「默认偏好被夹到 RIGHTBAR_MIN」在现实中不会发生——这是好事：
+      // 说明默认比例永远够宽。这里验证的是默认比例本身。
+      final c = solve(frameWidth: 1178, rightbarOpen: true);
+      expect(c.rightbarMax, 530); // round(1178*0.45) = 530
+    });
+
+    test('显式传入过小的右栏偏好时被夹到 RIGHTBAR_MIN', () {
+      // 手动拖到 100，应被夹到 300，但实际 track 仍受 available 限制。
+      final c = solve(
+        frameWidth: 1178,
+        rightbarOpen: true,
+        rightbarPref: 100,
+      );
+      expect(c.rightbarMax, 300);
+      expect(c.rightbar, 300);
+      expect(c.center, 614);
+    });
+
+    test('中列放不下 CENTER_MIN 时右栏不开', () {
+      // available = 664 - 264 - 400 = 0 < RIGHTBAR_MIN(300)
+      final c = solve(frameWidth: 664, rightbarOpen: true);
+      expect(c.rightbar, 0);
+      expect(c.centerMin, 0);
+      // frame=1200: available=936 >= 300 → 可开
+      final ok = solve(frameWidth: 1200, rightbarOpen: true);
+      expect(ok.rightbar, greaterThan(0));
+    });
+
+    test('侧栏拖拽上限 SIDEBAR_MAX，下限 SIDEBAR_MIN（左侧拖不动）', () {
+      final atMin = solve(frameWidth: 1178, sidebarPref: 100);
+      expect(atMin.sidebar, 264);
+      final atMax = solve(frameWidth: 1178, sidebarPref: 9999);
+      expect(atMax.sidebar, 420);
+    });
+
+    test('容器折叠宽度为 48 时（移动端）折叠后保留 rail', () {
+      final c = solve(
+        frameWidth: 900,
+        collapsed: true,
+        collapsedWidth: 48,
+      );
+      expect(c.sidebar, 48);
+      expect(c.center, 852);
+    });
+  });
+
+  group('FrameController 状态机', () {
+    late FrameController c;
+
+    setUp(() {
+      c = FrameController();
+      c.updateFrameWidth(1178);
+    });
+
+    tearDown(() => c.dispose());
+
+    test('初始态与原型一致', () {
+      expect(c.columns.sidebar, 264);
+      expect(c.columns.center, 914);
+      expect(c.columns.rightbar, 0);
+      expect(c.sidebarCollapsed, isFalse);
+      expect(c.rightbarOpen, isFalse);
+    });
+
+    test('toggleSidebar 归零再复原', () {
+      c.toggleSidebar();
+      expect(c.columns.sidebar, 0);
+      expect(c.columns.center, 1178);
+      c.toggleSidebar();
+      expect(c.columns.sidebar, 264);
+      expect(c.columns.center, 914);
+    });
+
+    test('toggleRightbar 打开后中列压到 400', () {
+      c.toggleRightbar();
+      expect(c.columns.rightbar, 514);
+      expect(c.columns.center, 400);
+      c.toggleRightbar();
+      expect(c.columns.rightbar, 0);
+      expect(c.columns.center, 914);
+    });
+
+    test('侧栏右拖 100 → 364，且右栏被挤窄', () {
+      c.toggleRightbar();
+      expect(c.columns.rightbar, 514);
+
+      c.dragSidebar(100, base: 264);
+      expect(c.columns.sidebar, 364);
+      // frame 1178 - 364 - 400(centerMin) = 414
+      expect(c.columns.rightbar, 414);
+    });
+
+    test('侧栏左拖无效（默认即最小）', () {
+      c.dragSidebar(-100, base: 264);
+      expect(c.columns.sidebar, 264);
+    });
+
+    test('右栏右拖变窄，左拖变宽（源码 base - dx）', () {
+      c.toggleRightbar();
+      c.dragRightbar(200, base: 514);
+      expect(c.columns.rightbar, 314);
+
+      c.dragRightbar(-400, base: 314);
+      expect(c.columns.rightbar, 514);
+    });
+
+    test('右栏上限是 frame*0.7，不会锁死在当前宽度', () {
+      c.toggleRightbar();
+      // 先大幅收窄
+      c.dragRightbar(2000, base: 514);
+      expect(c.columns.rightbar, 300); // RIGHTBAR_MIN
+      expect(c.rightbarPref, 300);
+      // 再往左拖：偏好必须能回到硬上限 824.6，而不是卡在 300
+      c.dragRightbar(-2000, base: 300);
+      final hardMax = 1178 * FrameMetrics.rightbarMaxRatio; // 824.6
+      expect(c.rightbarPref, closeTo(hardMax, 0.001));
+      // 但实际列宽受中列 CENTER_MIN 约束：available = 1178-264-400 = 514
+      expect(c.columns.rightbar, 514);
+      expect(c.columns.center, 400);
+    });
+
+    test('frame 缩小时右栏被按 available 挤压，不溢出', () {
+      c.toggleRightbar();
+      expect(c.columns.rightbar, 514);
+      c.updateFrameWidth(900); // 900-264-400 = 236 < 300 → 右栏关
+      expect(c.columns.rightbar, 0);
+      expect(c.columns.sidebar + c.columns.center + c.columns.rightbar, 900);
+    });
+
+    test('frame 变宽后右栏偏好不被破坏（源码不破坏性夹取）', () {
+      c.toggleRightbar();
+      c.updateFrameWidth(1440);
+      // 未手动拖过 → 偏好仍是 null，每次按 frame*0.45 现算
+      expect(c.rightbarPref, isNull);
+      // rightbarMax = clamp(prefs, MIN, fw*0.7) = clamp(648, 300, 1008) = 648
+      expect(c.columns.rightbarMax, 648);
+      expect(c.columns.rightbar, 648);
+      c.updateFrameWidth(1178);
+      // 缩回来仍按 0.45 现算：round(1178*0.45) = 530
+      expect(c.columns.rightbarMax, 530);
+      expect(c.columns.rightbar, 514); // 受 available 限制
+    });
+
+    test('变更会通知监听者', () {
+      var n = 0;
+      void listener() => n++;
+      c.addListener(listener);
+      c.toggleSidebar();
+      c.toggleRightbar();
+      c.dragSidebar(50, base: 264);
+      expect(n, 3);
+      c.removeListener(listener);
+    });
+
+    test('宽度未变化时不重复通知', () {
+      var n = 0;
+      void listener() => n++;
+      c.addListener(listener);
+      c.updateFrameWidth(1178);
+      expect(n, 0);
+      c.updateFrameWidth(1179);
+      expect(n, 1);
+      c.removeListener(listener);
+    });
+  });
+
+  group('narrowBreakpoint', () {
+    test('是"侧栏 + 可读中列"，不是 CENTER_MIN + SIDEBAR_MIN', () {
+      // CENTER_MIN(400) 只约束"右栏打开时中列的最小宽"，与三列能否并排
+      // 无关。用它做阈值会把 720 逻辑宽的窗口（1440 物理 @200%）误判成
+      // 窄屏，整块界面变遮罩——这正是"点标注后内容跑到中间"的成因。
+      expect(FrameMetrics.narrowBreakpoint, 560);
+      expect(
+        FrameMetrics.narrowBreakpoint,
+        lessThan(FrameMetrics.centerMin + FrameMetrics.sidebarMin),
+      );
+      // 720 逻辑宽必须能并排三列
+      expect(720, greaterThan(FrameMetrics.narrowBreakpoint));
+    });
+  });
+}
