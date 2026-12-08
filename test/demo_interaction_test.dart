@@ -50,18 +50,18 @@ void main() {
     tester.view.reset();
   }
 
-  testWidgets('初始态 1264：264 | 1000，右栏关闭', (tester) async {
+  testWidgets('初始态 1264：200 | 1064，右栏关闭', (tester) async {
     await boot(tester);
     final m = measure(tester);
     expect(m.frame, 1264);
-    expect(m.sidebar, 264);
-    expect(m.center, 1000);
+    expect(m.sidebar, 200);
+    expect(m.center, 1064);
     expect(m.rightbar, 0);
     expect(controllerOf(tester).rightbarOpen, isFalse);
     shutdown(tester);
   });
 
-  testWidgets('点头部按钮开右栏：264 | 431 | 569', (tester) async {
+  testWidgets('点头部按钮开右栏：200 | 495 | 569', (tester) async {
     await boot(tester);
 
     await tester.tap(find.byTooltip('展开右侧栏'));
@@ -69,25 +69,25 @@ void main() {
 
     // 1264*0.45 = 568.8 → round = 569
     // clamp(569, 300, 884.8) = 569
-    // available = 1264-264-400 = 600 → track = min(600, 569) = 569
-    // center = 1264-264-569 = 431
+    // available = 1264-200-400 = 664 → track = min(664, 569) = 569
+    // center = 1264-200-569 = 495
     final m = measure(tester);
     expect(m.rightbar, 569);
-    expect(m.sidebar, 264);
-    expect(m.center, 431);
+    expect(m.sidebar, 200);
+    expect(m.center, 495);
     expect(controllerOf(tester).rightbarOpen, isTrue);
 
     await tester.tap(find.byTooltip('收起右侧栏'));
     await tester.pumpAndSettle();
     final back = measure(tester);
     expect(back.rightbar, 0);
-    expect(back.center, 1000);
+    expect(back.center, 1064);
     shutdown(tester);
   });
 
   testWidgets('Ctrl+B 折叠侧栏归零（桌面无 rail）', (tester) async {
     await boot(tester);
-    expect(measure(tester).sidebar, 264);
+    expect(measure(tester).sidebar, 200);
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyB);

@@ -143,9 +143,8 @@ class _FrameDemoAppState extends State<FrameDemoApp> {
 
 /// 侧栏内容。
 ///
-/// HTML 原型里这里是空的（`.sb-inner` 内无任何子元素），所以 264px 看起来
-/// 像一整块空白灰柱。Flutter 侧保留这个"留空"语义，但用一个极淡的骨架块
-/// 提示"这是有意的空"，避免被当成渲染错误。
+/// HTML 原型里这里是空的（`.sb-inner` 内无任何子元素），所以侧栏那一片
+/// 看起来像一整块空白灰柱。Flutter 侧保留这个"留空"语义，避免被当成
 class _SidebarBody extends StatelessWidget {
   const _SidebarBody({required this.controller});
 

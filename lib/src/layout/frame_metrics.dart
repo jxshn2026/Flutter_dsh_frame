@@ -7,12 +7,19 @@ library;
 
 import 'package:flutter/foundation.dart';
 
-/// 源码 columns.ts 常量。
+/// 源码 columns.ts 常量，以及本移植的少量覆盖值。
 abstract final class FrameMetrics {
-  /// SIDEBAR_MIN —— Windows 默认侧栏宽就取它，因此左拖无效。
-  static const double sidebarMin = 264;
+  /// 侧栏默认宽度，同时是拖拽下限。
+  ///
+  /// 源码（columns.ts）里 SIDEBAR_MIN = 264，Windows 默认宽度就取它，
+  /// 因此"向左拖无效"——宽度已在下限。
+  ///
+  /// 这里**偏离源码**取 200：264 在空白侧栏上显得过宽。
+  /// 因为默认值等于下限，向左拖仍然无效（与源码行为一致），
+  /// 只是整体收窄了 64px。
+  static const double sidebarMin = 200;
 
-  /// SIDEBAR_MAX
+  /// SIDEBAR_MAX —— 拖拽上限，保持源码值。
   static const double sidebarMax = 420;
 
   /// CENTER_MIN —— 只有右栏打开时，中列才有这个最小宽度。
@@ -49,7 +56,10 @@ abstract final class FrameMetrics {
   /// 整块界面变成遮罩，看起来就像"内容跑到中间了"。
   ///
   /// 真正的前提是"侧栏 + 一个还看得清的中列"：
-  /// 264 + 296 = 560。低于它才值得改抽屉。
+  /// 200 + 360 = 560。低于它才值得改抽屉。
+  ///
+  /// 侧栏从 264 收到 200 后这个阈值**保持不变**（原本 264+296 也是 560），
+  /// 因为中列可读宽度随侧栏收窄而增加了 64px，总门槛刚好抵消。
   static const double narrowBreakpoint = 560;
 }
 

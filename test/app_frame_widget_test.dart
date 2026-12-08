@@ -65,7 +65,7 @@ double widthOf(WidgetTester tester, String key) =>
 double sidebarColumnTest(WidgetTester tester) => widthOf(tester, 'sidebar') + 20;
 
 void main() {
-  testWidgets('默认态实际渲染 264 | 914', (tester) async {
+  testWidgets('默认态实际渲染 200 | 978', (tester) async {
     _setSurface(tester, const Size(1178, 700));
     final c = FrameController();
     addTearDown(c.dispose);
@@ -75,8 +75,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(sidebarColumnTest(tester), 264);
-    expect(widthOf(tester, 'center'), 914);
+    expect(sidebarColumnTest(tester), 200);
+    expect(widthOf(tester, 'center'), 978);
     expect(find.byKey(const ValueKey('rightbar')), findsNothing);
   });
 
@@ -98,7 +98,7 @@ void main() {
     expect(c.columns.sidebar, 0);
   });
 
-  testWidgets('开右栏后实际渲染 264 | 400 | 514', (tester) async {
+  testWidgets('开右栏后实际渲染 200 | 448 | 530', (tester) async {
     _setSurface(tester, const Size(1178, 700));
     final c = FrameController();
     addTearDown(c.dispose);
@@ -111,12 +111,12 @@ void main() {
     c.toggleRightbar();
     await tester.pumpAndSettle();
 
-    expect(sidebarColumnTest(tester), 264);
-    expect(widthOf(tester, 'center'), 400);
-    expect(widthOf(tester, 'rightbar'), 514);
+    expect(sidebarColumnTest(tester), 200);
+    expect(widthOf(tester, 'center'), 448);
+    expect(widthOf(tester, 'rightbar'), 530);
   });
 
-  testWidgets('窗口缩放后列宽跟随（818 → 264 | 554）', (tester) async {
+  testWidgets('窗口缩放后列宽跟随（818 → 200 | 618）', (tester) async {
     _setSurface(tester, const Size(1178, 700));
     final c = FrameController();
     addTearDown(c.dispose);
@@ -133,8 +133,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(sidebarColumnTest(tester), 264);
-    expect(widthOf(tester, 'center'), 554);
+    expect(sidebarColumnTest(tester), 200);
+    expect(widthOf(tester, 'center'), 618);
   });
 
   testWidgets('三列实际宽度之和恒等于容器宽', (tester) async {
