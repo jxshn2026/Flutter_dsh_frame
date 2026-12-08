@@ -4,28 +4,41 @@ import '../layout/frame_controller.dart';
 import '../layout/frame_metrics.dart';
 import '../platform/frame_platform.dart';
 import '../theme/dsw_tokens.dart';
+import 'slide_panel.dart';
 
-/// 窄屏适配。
+/// 响应式外壳：按窗口宽度在三档之间切换。
 ///
-/// 源码是纯桌面的：`columns.ts` 里只有三列并排一种形态，没有抽屉。
-/// 三端移植必须补上窄屏，否则手机与窄窗口会把中列挤到 `CENTER_MIN` 以下
-/// 而无法阅读。
+/// ```
+/// width >= wideBreakpoint(560)   → 三列并排（原型布局，无抽屉）
+/// 400 <= width < 560             → 侧栏推走 50%
+/// width < tabletBreakpoint(400)  → 侧栏推走 82%
+/// ```
 ///
-/// 规则：
-/// - 宽度 >= [FrameMetrics.narrowBreakpoint]（664px）→ 三列并排，行为与原型一致
-/// - 宽度 <  该阈值 → 侧栏/右栏改为遮罩抽屉，中列独占全宽
+/// 窄屏两档都走 [SlidePanel]（`UI = f(t)` 模型），所以档位之间切换时
+/// 只是 `ratio` 变了，动画逻辑完全一致——不会出现"三列↔抽屉"的硬切换。
 ///
-/// 阈值取 `CENTER_MIN + SIDEBAR_MIN`：低于它就放不下"中列最小宽 + 侧栏"，
-/// 也就没有并排的意义。
-class FrameResponsiveShell extends StatelessWidget {
+/// ## 与上一版的区别
+///
+/// 上一版窄屏用 `_NarrowBody`：`Stack` + `Align` + 半透明遮罩。
+/// 那有三个问题：
+///
+/// 1. `sidebarCollapsed == false` 就展开抽屉 → 宽屏默认侧栏是开的，
+///    一缩到窄屏抽屉**自动弹出**并盖住整个界面。
+/// 2. 抽屉宽度用 `MediaQuery.sizeOf(context).width`（整屏宽），
+///    而不是 LayoutBuilder 的约束宽——窗口模式下算错。
+/// 3. 遮罩盖住内容，需要额外一次点击关闭。
+///
+/// 现在改为"主页面被推走"，三层固定宽度、只做 `Transform` 平移，
+/// 且窄屏初始进度为 0（关闭），不会自动弹。
+class FrameResponsiveShell extends StatefulWidget {
   const FrameResponsiveShell({
     super.key,
     required this.controller,
     required this.frame,
     required this.centerOnly,
+    required this.sidebarOnly,
+    required this.rightbarOnly,
     required this.caption,
-    required this.sidebarDrawer,
-    this.rightbarDrawer,
   });
 
   final FrameController controller;
@@ -33,45 +46,96 @@ class FrameResponsiveShell extends StatelessWidget {
   /// 宽屏用的完整三列骨架。
   final Widget frame;
 
-  /// 窄屏用的中列内容（只含中列，不含侧栏/右栏）。
+  /// 窄屏时被推走的主页面（只含中列，不含侧栏/右栏）。
   final Widget centerOnly;
 
+  /// 窄屏底层左侧抽屉。
+  final Widget sidebarOnly;
+
+  /// 窄屏底层右侧抽屉。
+  final Widget rightbarOnly;
+
+  /// 顶部 caption 行（Web 才有；桌面用原生标题栏时为空白）。
   final Widget caption;
-  final Widget sidebarDrawer;
-  final Widget? rightbarDrawer;
+
+  @override
+  State<FrameResponsiveShell> createState() => _FrameResponsiveShellState();
+}
+
+class _FrameResponsiveShellState extends State<FrameResponsiveShell> {
+  /// 上一帧是否处于宽屏档，用于检测"宽→窄"的切换瞬间。
+  bool? _wasWide;
+
+  FrameController get controller => widget.controller;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= FrameMetrics.narrowBreakpoint;
+        final wide = FrameMetrics.isWide(constraints.maxWidth);
         final mobile = FramePlatform.shell == FrameShell.mobile;
 
-        // 宽屏：原型布局原样（三列并排）。
-        // 窄屏：中列独占 + 两个抽屉。
+        // 尺寸回灌：与 AppFrame 里同样的做法——同步计算但不通知，
+        // 避免 build 期间 setState。
+        final measured = constraints.maxWidth.roundToDouble();
+        if (measured != controller.frameWidth) {
+          controller.updateFrameWidth(measured);
+        }
+
+        // 检测"首次进入窄屏"或"宽 → 窄"的切换瞬间。
         //
-        // 窄屏分支**不能**把 `frame`（整棵三列 AppFrame）塞进中列——
-        // 那会在抽屉里再渲染一遍侧栏/右栏，导致同一份内容出现两次、
-        // 布局彻底错乱。所以这里用专门的 [centerOnly]。
-        final body = wide
-            ? frame
-            : _NarrowBody(
-                controller: controller,
-                sidebar: sidebarDrawer,
-                rightbar: rightbarDrawer,
-                centerOnly: centerOnly,
-                mobile: mobile,
-              );
+        // `_wasWide == null` 表示首帧：如果首帧就是窄屏，同样要把进度归 0，
+        // 否则构造时侧栏默认开（progress=1）会让界面一启动就把主页面推走。
+        final justBecameNarrow = _wasWide != false ? !wide : false;
+        final isFirstFrame = _wasWide == null;
+        _wasWide = wide;
+
+        final Widget body;
+        if (wide) {
+          // 宽屏：原型三列布局。
+          body = widget.frame;
+        } else {
+          // 窄屏：`f(t)` 抽屉。
+          //
+          // **从宽屏切入窄屏、或首帧就是窄屏时把进度归 0**，否则宽屏默认
+          // "侧栏开"的进度会带进来，一缩窗口就自动把主页面推走——这正是
+          // 上一版 `_NarrowBody` 那个 bug（`sidebarCollapsed == false`
+          // 就展开抽屉）。
+          //
+          // 只在切换的那一帧做，不能在每帧强制归零，否则用户手动打开
+          // 抽屉后一拖窗口就被关掉。
+          if (justBecameNarrow || isFirstFrame) {
+            // 延迟到帧末：build 里改 controller 会触发 setState during build。
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (controller.sidebarProgress > 0) {
+                controller.setSidebarProgress(0);
+              }
+              if (controller.rightbarProgress > 0) {
+                controller.setRightbarProgress(0);
+              }
+            });
+          }
+
+          body = SlidePanel(
+            controller: controller,
+            sidebar: widget.sidebarOnly,
+            center: widget.centerOnly,
+            rightbar: widget.rightbarOnly,
+            enableGestures: true,
+          );
+        }
 
         if (mobile) {
-          // 移动端没有 caption 行：SafeArea 承接状态栏，
-          // 折叠/右栏按钮下移到内容头部（见 ContentScreen）。
-          return SafeArea(bottom: true, child: body);
+          // 移动端没有 caption 行：SafeArea 承接状态栏。
+          // 窄屏的 SlidePanel 自己处理了状态栏（topPad），
+          // 所以这里只在宽屏时套 SafeArea。
+          return wide ? SafeArea(bottom: true, child: body) : body;
         }
 
         return Column(
           children: <Widget>[
-            caption,
+            widget.caption,
             Expanded(child: body),
           ],
         );
@@ -80,96 +144,8 @@ class FrameResponsiveShell extends StatelessWidget {
   }
 }
 
-/// 窄屏：中列全宽 + 两个抽屉。
-class _NarrowBody extends StatelessWidget {
-  const _NarrowBody({
-    required this.controller,
-    required this.sidebar,
-    required this.rightbar,
-    required this.centerOnly,
-    required this.mobile,
-  });
-
-  final FrameController controller;
-  final Widget sidebar;
-  final Widget? rightbar;
-  /// 窄屏时给中列用的内容。
-  ///
-  /// 必须是**只含中列内容**的 widget，不能是整棵 [AppFrame]——后者会把
-  /// 侧栏/右栏也一起渲染进来，与抽屉重复（同一份 UI 出现两次）。
-  final Widget centerOnly;
-  final bool mobile;
-
-  @override
-  Widget build(BuildContext context) {
-    final w = (MediaQuery.sizeOf(context).width * 0.86)
-        .clamp(240.0, FrameMetrics.sidebarMax);
-
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(child: centerOnly),
-
-        // 侧栏抽屉
-        if (controller.sidebarCollapsed == false)
-          Positioned.fill(
-            child: _DrawerScrim(
-              onTap: () => controller.setSidebarCollapsed(true),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: w,
-                  child: Material(
-                    color: DswTokens.sidebarFill,
-                    elevation: 8,
-                    child: sidebar,
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-        // 右栏抽屉
-        if (controller.rightbarOpen && rightbar != null)
-          Positioned.fill(
-            child: _DrawerScrim(
-              onTap: () => controller.setRightbarOpen(false),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: SizedBox(
-                  width: w,
-                  child: Material(
-                    color: DswTokens.bgBase,
-                    elevation: 8,
-                    child: rightbar,
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _DrawerScrim extends StatelessWidget {
-  const _DrawerScrim({required this.child, required this.onTap});
-
-  final Widget child;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: onTap,
-            behavior: HitTestBehavior.opaque,
-            child: const ColoredBox(color: Color(0x33000000)),
-          ),
-        ),
-        child,
-      ],
-    );
-  }
-}
+/// 三列并排时侧栏的底色。
+///
+/// 抽出来是因为宽屏（[AppFrame]）和窄屏（[SlidePanel] 的底层抽屉）
+/// 都要用它，避免两处各写一份 color 导致不一致。
+const Color kSidebarSurface = DswTokens.sidebarFill;

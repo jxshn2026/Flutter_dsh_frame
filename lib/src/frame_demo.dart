@@ -120,8 +120,7 @@ class _FrameDemoAppState extends State<FrameDemoApp> {
                     onStartDrag: widget.windowActions?.startDragging,
                     onDoubleTapTitleBar: widget.windowActions?.maximize,
                   ),
-                  sidebarDrawer: _SidebarBody(controller: _controller),
-                  rightbarDrawer: const _RightbarBody(),
+                  // 宽屏：三列并排
                   frame: AppFrame(
                     controller: _controller,
                     sidebar: _SidebarBody(controller: _controller),
@@ -129,8 +128,12 @@ class _FrameDemoAppState extends State<FrameDemoApp> {
                     rightbar: const _RightbarBody(),
                     center: centerBody,
                   ),
-                  // 窄屏：只把中列铺满，侧栏/右栏走抽屉。
+                  // 窄屏：被推走的主页面（只含中列）
                   centerOnly: centerBody,
+                  // 窄屏：底层左侧抽屉
+                  sidebarOnly: _SidebarBody(controller: _controller),
+                  // 窄屏：底层右侧抽屉
+                  rightbarOnly: const _RightbarBody(),
                 ),
               );
             },

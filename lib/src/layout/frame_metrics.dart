@@ -44,23 +44,52 @@ abstract final class FrameMetrics {
   /// 拖拽手柄命中宽度（HTML `.handle{width:8px;margin-left:-4px}`）。
   static const double handleHitWidth = 8;
 
-  /// 判定是否为窄屏（此宽度以下，侧栏改为抽屉）的阈值。
-  ///
-  /// 说明：源码没有这个常量——桌面端没有窄屏形态。这是本移植新增的
-  /// 自适应规则。
+  // ── 三档响应式 ─────────────────────────────────────────────────────
+  //
+  // 源码没有这些常量——桌面端没有窄屏形态。这是本移植新增的规则，
+  // 参照 Material 3 的 breakpoint 思路，并借鉴 slide_drawer 的
+  // "单一进度值 t + 推出比例 max" 模型。
+  //
+  // ```
+  // width >= wideBreakpoint          → 三列并排（原型布局，无抽屉）
+  // tabletBreakpoint <= width < wide → 侧栏推走 50%，中列与侧栏各半
+  // width < tabletBreakpoint         → 侧栏推走 82%，几乎全屏
+  // ```
+
+  /// 三列并排的最低下限；低于它才需要抽屉。
   ///
   /// **不要**用 `CENTER_MIN + SIDEBAR_MIN`：`CENTER_MIN(400)` 是"右栏打开
-  /// 时中列要保住的最小宽度"，不是三列并排的前提。原型默认态中列只是
-  /// `1fr`（可以任意窄），所以那个算法会把大量本可正常并排的窗口误判成
-  /// 窄屏——例如 720 逻辑宽（1440 物理屏 @200% 缩放）会被判成抽屉，
-  /// 整块界面变成遮罩，看起来就像"内容跑到中间了"。
+  /// 时中列要保住的宽度"，不是三列并排的前提。原型默认态中列只是 `1fr`
+  /// （可以任意窄），用那个算法会把 720 逻辑宽（1440 物理屏 @200%）误判
+  /// 成抽屉，导致整块界面变遮罩。
+  static const double wideBreakpoint = 560;
+
+  /// 平板档下限：低于它用手机比例（82%），介于它与 [wideBreakpoint]
+  /// 之间用平板比例（50%）。
   ///
-  /// 真正的前提是"侧栏 + 一个还看得清的中列"：
-  /// 200 + 360 = 560。低于它才值得改抽屉。
-  ///
-  /// 侧栏从 264 收到 200 后这个阈值**保持不变**（原本 264+296 也是 560），
-  /// 因为中列可读宽度随侧栏收窄而增加了 64px，总门槛刚好抵消。
-  static const double narrowBreakpoint = 560;
+  /// 取 400 的依据：主流手机逻辑宽度 360~430dp，400 能把常见机型
+  /// 划进手机档。
+  static const double tabletBreakpoint = 400;
+
+  /// 手机档推出比例：主页面被推走 82%，露出 18%。
+  /// 与 slide_drawer 的 `maxSlide` 一致。
+  static const double phoneSlideRatio = 0.82;
+
+  /// 平板档推出比例：侧栏与主页面各占一半。
+  static const double tabletSlideRatio = 0.5;
+
+  /// 按窗口宽度解出当前该用的推出比例。返回 0 表示不需要抽屉。
+  static double slideRatioFor(double width) {
+    if (width < tabletBreakpoint) return phoneSlideRatio;
+    if (width < wideBreakpoint) return tabletSlideRatio;
+    return 0;
+  }
+
+  /// 是否处于"三列并排"档（不需要抽屉）。
+  static bool isWide(double width) => width >= wideBreakpoint;
+
+  /// 向后兼容别名：旧代码用 [narrowBreakpoint] 表示"切抽屉的阈值"。
+  static const double narrowBreakpoint = wideBreakpoint;
 }
 
 /// [computeColumns] 的解算结果。对应源码 `cols` 对象

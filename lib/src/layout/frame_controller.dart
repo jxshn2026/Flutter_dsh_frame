@@ -24,8 +24,8 @@ class FrameController extends ChangeNotifier {
     this.collapsedWidth = 0,
     this.layoutAnimation = true,
   })  : _sidebarPref = sidebarPref ?? FrameMetrics.sidebarMin,
-        _sidebarCollapsed = sidebarCollapsed,
-        _rightbarOpen = rightbarOpen,
+        _sidebarProgress = sidebarCollapsed ? 0.0 : 1.0,
+        _rightbarProgress = rightbarOpen ? 1.0 : 0.0,
         _rightbarPref = rightbarPref;
 
   /// 折叠后的侧栏宽度。Windows 为 0（真实 caption），其余平台用 rail 宽度。
@@ -36,8 +36,20 @@ class FrameController extends ChangeNotifier {
 
   double _sidebarPref;
   double? _rightbarPref;
-  bool _sidebarCollapsed;
-  bool _rightbarOpen;
+
+  /// 侧栏开合进度 t ∈ [0,1]。
+  ///
+  /// 1 = 完全展开（宽屏三列并排时侧栏占 [FrameMetrics.sidebarMin] 等宽度），
+  /// 0 = 完全收起。
+  ///
+  /// **为什么用连续值而不是 bool**：窄屏抽屉需要任意中间态——手指拖到
+  /// 一半、动画播到一半被接管、擦洗进度，这些都要求 `UI = f(t)`。
+  /// 二元状态做不到。这个模型借鉴 slide_drawer 的单一进度值设计。
+  double _sidebarProgress;
+
+  /// 右栏开合进度 t ∈ [0,1]。同上。
+  double _rightbarProgress;
+
   bool _dragging = false;
 
   double _frameWidth = 0;
@@ -51,8 +63,16 @@ class FrameController extends ChangeNotifier {
 
   FrameColumns get columns => _columns;
   double get frameWidth => _frameWidth;
-  bool get sidebarCollapsed => _sidebarCollapsed;
-  bool get rightbarOpen => _rightbarOpen;
+
+  double get sidebarProgress => _sidebarProgress;
+  double get rightbarProgress => _rightbarProgress;
+
+  /// 侧栏是否可视为"已打开"（进度过半）。
+  bool get sidebarCollapsed => _sidebarProgress < 0.5;
+
+  /// 右栏是否可视为"已打开"（进度过半）。
+  bool get rightbarOpen => _rightbarProgress >= 0.5;
+
   bool get dragging => _dragging;
   double get sidebarPref => _sidebarPref;
   double? get rightbarPref => _rightbarPref;
@@ -65,9 +85,7 @@ class FrameController extends ChangeNotifier {
   ///
   /// **不通知监听者**——这个方法是从 `LayoutBuilder` 的 build 里调的，
   /// 此时 notifyListeners 会触发 "setState() or markNeedsBuild() called
-  /// during build"。调用方拿到返回值后自行决定何时刷新
-  /// （例如用 `addPostFrameCallback`），布局层则在同一次 build 里
-  /// 直接用新的 `columns` 渲染，不需要重建。
+  /// during build"。调用方拿到返回值后自行决定何时刷新。
   bool updateFrameWidth(double width) {
     final rounded = width.roundToDouble();
     if (rounded == _frameWidth) return false;
@@ -77,24 +95,34 @@ class FrameController extends ChangeNotifier {
   }
 
   void toggleSidebar() {
-    _sidebarCollapsed = !_sidebarCollapsed;
-    _recompute();
+    setSidebarCollapsed(_sidebarProgress >= 0.5);
   }
 
   void toggleRightbar() {
-    _rightbarOpen = !_rightbarOpen;
-    _recompute();
+    setRightbarOpen(_rightbarProgress < 0.5);
   }
 
   void setSidebarCollapsed(bool collapsed) {
-    if (_sidebarCollapsed == collapsed) return;
-    _sidebarCollapsed = collapsed;
-    _recompute();
+    setSidebarProgress(collapsed ? 0 : 1);
   }
 
   void setRightbarOpen(bool open) {
-    if (_rightbarOpen == open) return;
-    _rightbarOpen = open;
+    setRightbarProgress(open ? 1 : 0);
+  }
+
+  /// 直接设置侧栏进度（抽屉动画 / 手势拖拽用）。
+  void setSidebarProgress(double t) {
+    final next = t.clamp(0.0, 1.0);
+    if (next == _sidebarProgress) return;
+    _sidebarProgress = next;
+    _recompute();
+  }
+
+  /// 直接设置右栏进度（抽屉动画 / 手势拖拽用）。
+  void setRightbarProgress(double t) {
+    final next = t.clamp(0.0, 1.0);
+    if (next == _rightbarProgress) return;
+    _rightbarProgress = next;
     _recompute();
   }
 
@@ -157,8 +185,8 @@ class FrameController extends ChangeNotifier {
       frameWidth: _frameWidth,
       sidebarPref: _sidebarPref,
       rightbarPref: _rightbarPref,
-      sidebarCollapsed: _sidebarCollapsed,
-      rightbarOpen: _rightbarOpen,
+      sidebarCollapsed: _sidebarProgress < 0.5,
+      rightbarOpen: _rightbarProgress >= 0.5,
       collapsedWidth: collapsedWidth,
     );
     if (notify) notifyListeners();
