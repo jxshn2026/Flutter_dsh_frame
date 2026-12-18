@@ -232,7 +232,15 @@ class _IconSquareButton extends StatefulWidget {
 }
 
 class _IconSquareButtonState extends State<_IconSquareButton> {
-  bool _hover = false;
+  // 用 ValueNotifier 而非 setState：hover 只改背景色，
+  // 不需要重建按钮子树（PanelIcon / CustomPaint）。
+  final ValueNotifier<bool> _hover = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _hover.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -241,20 +249,27 @@ class _IconSquareButtonState extends State<_IconSquareButton> {
       label: widget.semanticLabel,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
+        onEnter: (_) => _hover.value = true,
+        onExit: (_) => _hover.value = false,
         child: GestureDetector(
           onTap: widget.onTap,
-          child: Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color:
-                  _hover ? DswTokens.interactiveBgHover : Colors.transparent,
-              borderRadius: BorderRadius.circular(DswTokens.radiusSm),
-            ),
-            alignment: Alignment.center,
-            child: widget.icon,
+          // 只包背景色这一层：hover 变化不重建 PanelIcon 子树。
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _hover,
+            builder: (context, hovering, _) {
+              return Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: hovering
+                      ? DswTokens.interactiveBgHover
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(DswTokens.radiusSm),
+                ),
+                alignment: Alignment.center,
+                child: widget.icon,
+              );
+            },
           ),
         ),
       ),

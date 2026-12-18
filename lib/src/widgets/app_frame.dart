@@ -198,19 +198,23 @@ class _AppFrameState extends State<AppFrame> {
           _c.updateFrameWidth(measured);
         }
 
-        final cols = _c.columns;
-        // 拖拽中不缓动；折叠/展开与窗口缩放才缓动。
         final animate = _c.layoutAnimation && !_c.dragging;
 
         return ColoredBox(
-          // frame 底色 = 侧栏填充色；中列/右栏是白底，靠颜色区分列。
           color: DswTokens.sidebarFill,
           child: Column(
             children: <Widget>[
               Expanded(
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: <Widget>[
+                // AnimatedBuilder 只在 columnsNotifier.value 变化时
+                // 重建这棵子树——拖拽列宽时只重绘列布局，
+                // 不重建 caption / 窗口按钮 / 响应式外壳。
+                child: AnimatedBuilder(
+                  animation: _c.columnsNotifier,
+                  builder: (context, _) {
+                    final cols = _c.columns;
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: <Widget>[
                     // ── 三列（占满整个 frame）─────────────────
                     Positioned.fill(
                       child: Row(
@@ -258,8 +262,10 @@ class _AppFrameState extends State<AppFrame> {
                           onDragEnd: _endDrag,
                         ),
                       ),
-                  ],
-                ),
+                    ],
+                  );
+                },
+              ),
               ),
               if (widget.bottom != null) widget.bottom!,
             ],

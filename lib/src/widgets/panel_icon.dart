@@ -47,11 +47,19 @@ abstract final class IconGeometry {
   static double scaleOf(double size) => size / viewBox;
 
   /// 统一的描边笔：1 个 viewBox 单位宽、纯黑。
-  static Paint strokePaint(double size, Color color) => Paint()
-    ..color = color
-    ..strokeWidth = 1 * scaleOf(size)
-    ..style = PaintingStyle.stroke
-    ..isAntiAlias = true;
+  ///
+  /// 按 (size, color) 缓存 [Paint] 实例——`paint` 每帧都调，
+  /// 每次 new 一个 `Paint` 是纯浪费。
+  static final Map<String, Paint> _paintCache = <String, Paint>{};
+
+  static Paint strokePaint(double size, Color color) {
+    final key = '${size}_$color';
+    return _paintCache.putIfAbsent(key, () => Paint()
+      ..color = color
+      ..strokeWidth = 1 * scaleOf(size)
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = true);
+  }
 }
 
 class PanelIcon extends StatelessWidget {

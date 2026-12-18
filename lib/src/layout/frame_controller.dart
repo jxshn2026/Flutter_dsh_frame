@@ -34,6 +34,25 @@ class FrameController extends ChangeNotifier {
   /// 是否对列宽变化做 300ms 缓动。
   final bool layoutAnimation;
 
+  /// 列宽变化专用通知源。
+  ///
+  /// 拖拽列宽时**只更新这个**，不走 [notifyListeners]——后者会让外层
+  /// `ListenableBuilder` 重建整棵 Scaffold（含 caption / 窗口按钮 /
+  /// 响应式外壳），每帧都这么干是 Android 卡顿的主要来源。
+  ///
+  /// `AppFrame` 用 `AnimatedBuilder(animation: columnsNotifier)` 局部重建
+  /// 列布局；折叠/展开/模式切换等**面板状态**变更仍走 [notifyListeners]，
+  /// 因为它们需要重建 caption 图标等跨组件 UI。
+  final ValueNotifier<FrameColumns> columnsNotifier = ValueNotifier(
+    const FrameColumns(
+      sidebar: FrameMetrics.sidebarMin,
+      rightbar: 0,
+      rightbarMax: 0,
+      centerMin: 0,
+      frameWidth: 0,
+    ),
+  );
+
   double _sidebarPref;
   double? _rightbarPref;
   bool _sidebarCollapsed;
@@ -115,8 +134,9 @@ class FrameController extends ChangeNotifier {
 
   /// 直接把侧栏设成某个目标宽度（拖拽用）。
   ///
-  /// 与 [dragSidebar] 的区别：这里接收**绝对宽度**而不是位移，
-  /// 便于手柄自己持有拖拽基准（这样 AppFrame 不必为拖拽持有 State）。
+  /// **只更新 [columnsNotifier]**，不调 [notifyListeners]——
+  /// 拖拽每帧触发整树重建是性能瓶颈；`AppFrame` 通过
+  /// `columnsNotifier` 局部刷新列布局即可。
   void setSidebarWidth(double target) {
     final next = clampWidth(
       target,
@@ -125,13 +145,11 @@ class FrameController extends ChangeNotifier {
     );
     if (next == _sidebarPref) return;
     _sidebarPref = next;
-    _recompute();
+    _recompute(notify: false);
+    columnsNotifier.value = _columns;
   }
 
-  /// 直接把右栏设成某个目标宽度（拖拽用）。
-  ///
-  /// 上限固定取 `frameWidth * RIGHTBAR_MAX_RATIO`——不能拿当前偏好当上限，
-  /// 否则每拖一次上限就锁死到当前宽度，导致再也拖不宽。
+  /// 直接把右栏设成某个目标宽度（拖拽用）。同 [setSidebarWidth]。
   void setRightbarWidth(double target) {
     final hardMax = _frameWidth * FrameMetrics.rightbarMaxRatio;
     final next = clampWidth(
@@ -141,7 +159,8 @@ class FrameController extends ChangeNotifier {
     );
     if (next == _rightbarPref) return;
     _rightbarPref = next;
-    _recompute();
+    _recompute(notify: false);
+    columnsNotifier.value = _columns;
   }
 
   void setDragging(bool value) {
@@ -153,7 +172,7 @@ class FrameController extends ChangeNotifier {
   // ── 内部 ──────────────────────────────────────────────────────────
 
   void _recompute({bool notify = true}) {
-    _columns = computeColumns(
+    final next = computeColumns(
       frameWidth: _frameWidth,
       sidebarPref: _sidebarPref,
       rightbarPref: _rightbarPref,
@@ -161,7 +180,15 @@ class FrameController extends ChangeNotifier {
       rightbarOpen: _rightbarOpen,
       collapsedWidth: collapsedWidth,
     );
-    if (notify) notifyListeners();
+    // FrameColumns 有 == / hashCode；列宽没变就不必通知任何监听者。
+    if (next == _columns) return;
+    _columns = next;
+    if (notify) {
+      columnsNotifier.value = _columns;
+      notifyListeners();
+    } else {
+      columnsNotifier.value = _columns;
+    }
   }
 
   /// 对外的重算入口：需要在不通知监听者的情况下刷新一次（例如布局层）。
@@ -169,7 +196,7 @@ class FrameController extends ChangeNotifier {
 
   @override
   void dispose() {
-    // 无持有资源，显式保留以便将来加 listener 时不会忘。
+    columnsNotifier.dispose();
     super.dispose();
   }
 }
